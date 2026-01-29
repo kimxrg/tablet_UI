@@ -1,0 +1,2041 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Simulation Tablet UI v2</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    :root {
+      --panel-bg: rgba(16, 24, 38, 0.94);
+      --panel-border: rgba(80, 140, 220, 0.25);
+      --accent: #2196F3;
+      --accent-glow: rgba(33, 150, 243, 0.3);
+      --btn-bg: rgba(28, 44, 70, 0.9);
+      --btn-hover: rgba(40, 65, 100, 0.95);
+      --btn-active-bg: rgba(33, 150, 243, 0.25);
+      --text-primary: #E8EDF2;
+      --text-secondary: #7B8DA6;
+      --danger: #E53935;
+      --success: #43A047;
+      --warning: #FFA726;
+      --npc-strip-h: 72px;
+      --action-btn-size: 84px;
+      --action-col-w: 96px;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #080c14;
+      color: var(--text-primary);
+      -webkit-user-select: none;
+      user-select: none;
+      touch-action: manipulation;
+    }
+
+    /* ═══════════════════════════════════════
+       MAIN LAYOUT
+       Top bar (status only, read-only)
+       Viewport (fills middle)
+       Bottom zone: [left actions] [npc strip] [right actions]
+    ═══════════════════════════════════════ */
+    .app {
+      display: grid;
+      grid-template-rows: 40px 1fr var(--npc-strip-h);
+      width: 100%;
+      height: 100%;
+      position: relative;
+    }
+
+    /* ── Top Bar (read-only status) ── */
+    .top-bar {
+      grid-row: 1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      background: var(--panel-bg);
+      border-bottom: 1px solid var(--panel-border);
+      z-index: 10;
+    }
+
+    .scenario-info {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .scenario-name {
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    .timer {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--accent);
+      background: rgba(33, 150, 243, 0.12);
+      padding: 2px 10px;
+      border-radius: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .top-bar-right {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .camera-label, .status-text {
+      font-size: 11px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--success);
+      animation: pulse 2s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+
+    /* ── Viewport ── */
+    .viewport {
+      grid-row: 2;
+      position: relative;
+      background: #111827;
+      overflow: hidden;
+    }
+
+    .viewport-bg {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      background:
+        radial-gradient(ellipse at 35% 45%, rgba(33, 150, 243, 0.06) 0%, transparent 55%),
+        radial-gradient(ellipse at 65% 55%, rgba(100, 180, 255, 0.04) 0%, transparent 45%),
+        linear-gradient(180deg, #111827 0%, #0d1220 100%);
+    }
+
+    /* ── Grid floor for spatial reference ── */
+    .viewport-grid {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(80, 140, 220, 0.06) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(80, 140, 220, 0.06) 1px, transparent 1px);
+      background-size: 40px 40px;
+      pointer-events: none;
+    }
+
+    /* ── Viewport NPC Avatar ── */
+    .v-npc {
+      position: absolute;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      transition: left 0.8s ease-in-out, top 0.8s ease-in-out;
+      z-index: 5;
+      -webkit-tap-highlight-color: transparent;
+      filter: drop-shadow(0 2px 6px rgba(0,0,0,0.4));
+    }
+
+    .v-npc:active {
+      transform: scale(0.95);
+    }
+
+    .v-npc.selected {
+      z-index: 6;
+    }
+
+    /* Selection ring */
+    .v-npc-ring {
+      position: absolute;
+      top: -6px;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      transition: border-color 0.15s, box-shadow 0.15s;
+      pointer-events: none;
+    }
+
+    .v-npc.selected .v-npc-ring {
+      border-color: var(--accent);
+      box-shadow: 0 0 12px var(--accent-glow), 0 0 24px rgba(33, 150, 243, 0.15);
+    }
+
+    /* Body / head */
+    .v-npc-body {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      font-weight: 700;
+      color: white;
+      position: relative;
+    }
+
+    /* Mood ring on body */
+    .v-npc-body[data-mood="calm"]       { box-shadow: 0 0 0 3px var(--success); }
+    .v-npc-body[data-mood="nervous"]    { box-shadow: 0 0 0 3px var(--warning); }
+    .v-npc-body[data-mood="aggressive"] { box-shadow: 0 0 0 3px var(--danger); }
+    .v-npc-body[data-mood="fearful"]    { box-shadow: 0 0 0 3px #AB47BC; }
+    .v-npc-body[data-mood="neutral"]    { box-shadow: 0 0 0 3px var(--text-secondary); }
+
+    /* Name label */
+    .v-npc-name {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--text-primary);
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+      text-shadow: 0 1px 4px rgba(0,0,0,0.8);
+      white-space: nowrap;
+    }
+
+    /* State indicators floating around avatar */
+    .v-npc-states {
+      position: absolute;
+      top: -8px;
+      right: -8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .v-state-badge {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      border: 2px solid #111827;
+      animation: popIn 0.2s ease-out;
+    }
+
+    @keyframes popIn {
+      0% { transform: scale(0); }
+      100% { transform: scale(1); }
+    }
+
+    .v-state-badge.cuffed    { background: var(--warning); color: #000; }
+    .v-state-badge.armed     { background: var(--danger); color: white; }
+    .v-state-badge.attacking { background: var(--danger); color: white; animation: popIn 0.2s ease-out, attackPulse 0.8s ease-in-out infinite; }
+    .v-state-badge.hands-up  { background: var(--accent); color: white; }
+    .v-state-badge.moving    { background: var(--success); color: white; }
+    .v-state-badge.on-phone  { background: var(--success); color: white; }
+
+    /* Hands-up pose indicator (arms above head) */
+    .v-npc-arms {
+      position: absolute;
+      top: -14px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 14px;
+      opacity: 0;
+      transition: opacity 0.2s;
+      pointer-events: none;
+    }
+
+    .v-npc.has-hands-up .v-npc-arms {
+      opacity: 1;
+      animation: handsWave 1.5s ease-in-out infinite;
+    }
+
+    @keyframes handsWave {
+      0%, 100% { transform: translateX(-50%) translateY(0); }
+      50% { transform: translateX(-50%) translateY(-3px); }
+    }
+
+    /* Moving indicator (footsteps / trail) */
+    .v-npc-trail {
+      position: absolute;
+      bottom: -4px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 24px;
+      height: 4px;
+      border-radius: 2px;
+      background: var(--success);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .v-npc.is-moving .v-npc-trail {
+      opacity: 0.6;
+      animation: trailPulse 0.8s ease-in-out infinite;
+    }
+
+    @keyframes trailPulse {
+      0%, 100% { opacity: 0.6; width: 24px; }
+      50% { opacity: 0.3; width: 16px; }
+    }
+
+    /* Move destination marker */
+    .move-marker {
+      position: absolute;
+      width: 20px;
+      height: 20px;
+      border: 2px solid var(--accent);
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 4;
+      animation: markerPing 1s ease-out forwards;
+    }
+
+    .move-marker::after {
+      content: '';
+      position: absolute;
+      inset: -4px;
+      border: 1px solid var(--accent);
+      border-radius: 50%;
+      opacity: 0;
+      animation: markerRing 1s ease-out forwards;
+    }
+
+    @keyframes markerPing {
+      0% { opacity: 1; transform: translate(-50%, -50%) scale(0.5); }
+      70% { opacity: 1; }
+      100% { opacity: 0; transform: translate(-50%, -50%) scale(1); }
+    }
+
+    @keyframes markerRing {
+      0% { opacity: 0; transform: scale(0.5); }
+      30% { opacity: 0.5; }
+      100% { opacity: 0; transform: scale(2); }
+    }
+
+    /* ── Bottom Zone ── */
+    .bottom-zone {
+      grid-row: 3;
+      display: grid;
+      grid-template-columns: var(--action-col-w) 1fr var(--action-col-w);
+      background: var(--panel-bg);
+      border-top: 1px solid var(--panel-border);
+      z-index: 10;
+    }
+
+    /* ── Action Button Stacks (left + right corners) ── */
+    .action-stack {
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    .action-stack.left {
+      /* extend upward from bottom-left */
+    }
+
+    .action-stack.right {
+      /* extend upward from bottom-right */
+    }
+
+    .action-btn-group {
+      position: absolute;
+      bottom: 0;
+      display: flex;
+      flex-direction: column-reverse;
+      gap: 4px;
+      padding: 4px;
+    }
+
+    .action-stack.left .action-btn-group {
+      left: 0;
+    }
+
+    .action-stack.right .action-btn-group {
+      right: 0;
+    }
+
+    .action-btn {
+      width: var(--action-btn-size);
+      height: var(--action-btn-size);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      border: 2px solid transparent;
+      border-radius: 14px;
+      background: var(--btn-bg);
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: all 0.12s ease;
+      position: relative;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .action-btn svg {
+      width: 26px;
+      height: 26px;
+      flex-shrink: 0;
+    }
+
+    .action-btn .label {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      line-height: 1;
+    }
+
+    .action-btn:active {
+      transform: scale(0.95);
+    }
+
+    .action-btn.active {
+      background: var(--btn-active-bg);
+      color: var(--accent);
+      border-color: var(--accent);
+      box-shadow: 0 0 16px var(--accent-glow);
+    }
+
+    .action-btn.active .label {
+      color: var(--accent);
+    }
+
+    /* Move button mode indicator */
+    .action-btn .mode-badge {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      font-size: 8px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      opacity: 0;
+      transition: opacity 0.12s;
+    }
+
+    .action-btn.walk-mode .mode-badge {
+      opacity: 1;
+      background: var(--accent);
+      color: white;
+    }
+
+    .action-btn.run-mode .mode-badge {
+      opacity: 1;
+      background: var(--warning);
+      color: #000;
+    }
+
+    .action-btn.walk-mode {
+      background: var(--btn-active-bg);
+      color: var(--accent);
+      border-color: var(--accent);
+      box-shadow: 0 0 16px var(--accent-glow);
+    }
+
+    .action-btn.walk-mode .label { color: var(--accent); }
+
+    .action-btn.run-mode {
+      background: rgba(255, 167, 38, 0.2);
+      color: var(--warning);
+      border-color: var(--warning);
+      box-shadow: 0 0 16px rgba(255, 167, 38, 0.3);
+    }
+
+    .action-btn.run-mode .label { color: var(--warning); }
+
+    /* Weapon button states */
+    .action-btn.weapon-drawn {
+      background: rgba(229, 57, 53, 0.15);
+      color: var(--danger);
+      border-color: var(--danger);
+      box-shadow: 0 0 16px rgba(229, 57, 53, 0.25);
+    }
+
+    .action-btn.weapon-drawn .label { color: var(--danger); }
+
+    .action-btn.weapon-drawn .mode-badge {
+      opacity: 1;
+      background: var(--danger);
+      color: white;
+    }
+
+    .action-btn.weapon-attack {
+      background: rgba(229, 57, 53, 0.3);
+      color: white;
+      border-color: var(--danger);
+      box-shadow: 0 0 20px rgba(229, 57, 53, 0.4);
+      animation: attackPulse 0.8s ease-in-out infinite;
+    }
+
+    .action-btn.weapon-attack .label { color: var(--danger); }
+
+    .action-btn.weapon-attack .mode-badge {
+      opacity: 1;
+      background: var(--danger);
+      color: white;
+    }
+
+    @keyframes attackPulse {
+      0%, 100% { box-shadow: 0 0 16px rgba(229, 57, 53, 0.3); }
+      50% { box-shadow: 0 0 24px rgba(229, 57, 53, 0.6); }
+    }
+
+    /* Phone button active state */
+    .action-btn.phone-active {
+      background: rgba(67, 160, 71, 0.2);
+      color: var(--success);
+      border-color: var(--success);
+      box-shadow: 0 0 16px rgba(67, 160, 71, 0.3);
+    }
+
+    .action-btn.phone-active .label { color: var(--success); }
+
+    .action-btn.phone-active .mode-badge {
+      opacity: 1;
+      background: var(--success);
+      color: white;
+    }
+
+    /* ── Sub-option Flyout ── */
+    .flyout {
+      position: absolute;
+      display: flex;
+      gap: 6px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.15s ease, transform 0.15s ease;
+      z-index: 25;
+    }
+
+    .flyout.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* Left flyouts go rightward */
+    .action-stack.left .flyout {
+      left: calc(var(--action-btn-size) + 8px);
+      flex-direction: row;
+      top: 50%;
+      transform: translateY(-50%) translateX(-8px);
+    }
+
+    .action-stack.left .flyout.visible {
+      transform: translateY(-50%) translateX(0);
+    }
+
+    /* Right flyouts go leftward */
+    .action-stack.right .flyout {
+      right: calc(var(--action-btn-size) + 8px);
+      flex-direction: row-reverse;
+      top: 50%;
+      transform: translateY(-50%) translateX(8px);
+    }
+
+    .action-stack.right .flyout.visible {
+      transform: translateY(-50%) translateX(0);
+    }
+
+    .flyout-option {
+      min-width: 72px;
+      height: 56px;
+      padding: 6px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      background: var(--panel-bg);
+      color: var(--text-primary);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.1s;
+      white-space: nowrap;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .flyout-option:active {
+      background: var(--btn-active-bg);
+      border-color: var(--accent);
+      transform: scale(0.95);
+    }
+
+    .flyout-option.flash {
+      background: var(--btn-active-bg);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .flyout-scope {
+      font-size: 9px;
+      color: var(--text-secondary);
+      font-weight: 400;
+    }
+
+    /* ── NPC Strip (bottom center) ── */
+    .npc-strip {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 8px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+    }
+
+    .npc-strip::-webkit-scrollbar {
+      display: none;
+    }
+
+    .npc-strip-inner {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0 auto;
+    }
+
+    .npc-chip {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      width: 68px;
+      height: 60px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 2px solid transparent;
+      cursor: pointer;
+      transition: all 0.12s ease;
+      position: relative;
+      -webkit-tap-highlight-color: transparent;
+      flex-shrink: 0;
+    }
+
+    .npc-chip:active {
+      transform: scale(0.95);
+    }
+
+    .npc-chip.selected {
+      background: var(--btn-active-bg);
+      border-color: var(--accent);
+    }
+
+    .npc-chip.selected .npc-chip-name {
+      color: var(--accent);
+    }
+
+    .npc-chip-avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 700;
+      color: white;
+      position: relative;
+    }
+
+    .npc-chip-name {
+      font-size: 9px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+      line-height: 1;
+    }
+
+    /* State indicator icons on avatar */
+    .npc-state-icons {
+      position: absolute;
+      bottom: -3px;
+      right: -6px;
+      display: flex;
+      gap: 1px;
+    }
+
+    .npc-state-icon {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 8px;
+      border: 1.5px solid var(--panel-bg);
+    }
+
+    .npc-state-icon.cuffed {
+      background: var(--warning);
+      color: #000;
+    }
+
+    .npc-state-icon.armed {
+      background: var(--danger);
+      color: white;
+    }
+
+    .npc-state-icon.hands-up {
+      background: var(--accent);
+      color: white;
+    }
+
+    .npc-state-icon.moving {
+      background: var(--success);
+      color: white;
+    }
+
+    .npc-state-icon.attacking {
+      background: var(--danger);
+      color: white;
+    }
+
+    .npc-state-icon.on-phone {
+      background: var(--success);
+      color: white;
+    }
+
+    /* Mood ring around avatar */
+    .npc-chip-avatar[data-mood="calm"] {
+      box-shadow: 0 0 0 2px var(--success);
+    }
+
+    .npc-chip-avatar[data-mood="nervous"] {
+      box-shadow: 0 0 0 2px var(--warning);
+    }
+
+    .npc-chip-avatar[data-mood="aggressive"] {
+      box-shadow: 0 0 0 2px var(--danger);
+    }
+
+    .npc-chip-avatar[data-mood="fearful"] {
+      box-shadow: 0 0 0 2px #AB47BC;
+    }
+
+    .npc-chip-avatar[data-mood="neutral"] {
+      box-shadow: 0 0 0 2px var(--text-secondary);
+    }
+
+    /* Strip section labels */
+    .strip-section-label {
+      font-size: 9px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: var(--text-secondary);
+      writing-mode: vertical-lr;
+      text-orientation: mixed;
+      transform: rotate(180deg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 4px 2px;
+      flex-shrink: 0;
+    }
+
+    .strip-section-label.suspect {
+      color: var(--danger);
+    }
+
+    .strip-section-label.bystander {
+      color: var(--accent);
+    }
+
+    .strip-section-label.user {
+      color: var(--text-secondary);
+    }
+
+    .strip-divider {
+      width: 1px;
+      height: 44px;
+      background: var(--panel-border);
+      flex-shrink: 0;
+      align-self: center;
+      margin: 0 4px;
+    }
+
+    /* Selection count badge */
+    .selection-count {
+      position: absolute;
+      top: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--accent);
+      color: white;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 8px;
+      z-index: 15;
+      opacity: 0;
+      transition: opacity 0.15s;
+      pointer-events: none;
+    }
+
+    .selection-count.visible {
+      opacity: 1;
+    }
+
+    /* ── Toast ── */
+    .toast {
+      position: absolute;
+      top: 56px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-6px);
+      background: var(--panel-bg);
+      border: 1px solid var(--accent);
+      border-radius: 10px;
+      padding: 10px 20px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      z-index: 40;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.2s ease;
+      white-space: nowrap;
+      max-width: 80%;
+      text-align: center;
+    }
+
+    .toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .toast .toast-scope {
+      font-size: 11px;
+      color: var(--accent);
+      margin-top: 2px;
+    }
+
+    /* ── Confirm overlay for multi-NPC dangerous actions ── */
+    .confirm-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.6);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.15s;
+    }
+
+    .confirm-overlay.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .confirm-box {
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 16px;
+      padding: 20px 28px;
+      text-align: center;
+      max-width: 340px;
+    }
+
+    .confirm-box h3 {
+      font-size: 15px;
+      margin-bottom: 6px;
+    }
+
+    .confirm-box p {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-bottom: 16px;
+    }
+
+    .confirm-box .confirm-names {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .confirm-actions {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+    }
+
+    .confirm-btn {
+      padding: 10px 28px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      border: none;
+      transition: all 0.1s;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .confirm-btn:active {
+      transform: scale(0.96);
+    }
+
+    .confirm-btn.yes {
+      background: var(--accent);
+      color: white;
+    }
+
+    .confirm-btn.no {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-secondary);
+    }
+
+    /* ── End Sim button (top-left, small, out of the way) ── */
+    .end-sim-btn {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border: 1px solid rgba(229, 57, 53, 0.3);
+      border-radius: 5px;
+      background: rgba(229, 57, 53, 0.08);
+      color: var(--danger);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      cursor: pointer;
+      transition: all 0.12s;
+    }
+
+    .end-sim-btn:hover {
+      background: rgba(229, 57, 53, 0.2);
+    }
+
+    .end-sim-btn svg {
+      width: 13px;
+      height: 13px;
+    }
+
+    /* ── Move mode: viewport tap-to-place ── */
+    .viewport.move-mode {
+      cursor: crosshair;
+    }
+
+    .viewport.move-mode .viewport-bg::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border: 2px solid var(--accent);
+      border-radius: 0;
+      opacity: 0.3;
+      pointer-events: none;
+      animation: borderPulse 1.5s ease-in-out infinite;
+    }
+
+    @keyframes borderPulse {
+      0%, 100% { opacity: 0.2; }
+      50% { opacity: 0.5; }
+    }
+
+    .move-mode-prompt {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--panel-bg);
+      border: 1px solid var(--accent);
+      border-radius: 10px;
+      padding: 8px 20px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--accent);
+      z-index: 30;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.15s;
+      white-space: nowrap;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .move-mode-prompt.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .move-mode-prompt .move-type {
+      color: var(--text-primary);
+    }
+
+
+    /* ── Stop button (persistent when NPCs are moving) ── */
+    .stop-btn {
+      position: absolute;
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 24px;
+      border: 2px solid var(--danger);
+      border-radius: 12px;
+      background: rgba(229, 57, 53, 0.15);
+      color: var(--danger);
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      cursor: pointer;
+      z-index: 20;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.15s, transform 0.15s;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .stop-btn.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .stop-btn:active {
+      transform: translateX(-50%) scale(0.95);
+      background: rgba(229, 57, 53, 0.3);
+    }
+
+    .stop-btn svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    /* ── Multi-select hint ── */
+    .hint {
+      position: absolute;
+      bottom: calc(var(--npc-strip-h) + 8px);
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 11px;
+      color: var(--text-secondary);
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 6px;
+      padding: 4px 12px;
+      opacity: 0;
+      transition: opacity 0.3s;
+      pointer-events: none;
+      z-index: 12;
+      white-space: nowrap;
+    }
+
+    .hint.visible {
+      opacity: 1;
+    }
+
+  </style>
+</head>
+<body>
+  <div class="app">
+
+    <!-- ── Top Bar (read-only status) ── -->
+    <header class="top-bar">
+      <div class="scenario-info">
+        <span class="scenario-name">Gas Station</span>
+        <span class="timer" id="timer">02:43</span>
+      </div>
+      <div class="top-bar-right">
+        <span class="camera-label">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          Top Down &middot; Fixed
+        </span>
+        <span class="status-text">
+          <span class="status-dot"></span>
+          Running
+        </span>
+        <button class="end-sim-btn" id="endSimBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
+          End
+        </button>
+      </div>
+    </header>
+
+    <!-- ── Viewport ── -->
+    <main class="viewport">
+      <div class="viewport-bg" id="viewportBg">
+        <div class="viewport-grid"></div>
+        <!-- NPC avatars rendered here by JS -->
+      </div>
+
+      <!-- Left action buttons (float over bottom-left of viewport) -->
+      <div class="action-stack left">
+        <div class="action-btn-group">
+          <div style="position:relative;">
+            <button class="action-btn" data-action="arrest">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="11" width="20" height="4" rx="1"/>
+                <circle cx="8" cy="13" r="1.5" fill="currentColor"/>
+                <circle cx="16" cy="13" r="1.5" fill="currentColor"/>
+                <path d="M12 11v-1a3 3 0 016 0v1"/>
+                <path d="M12 11v-1a3 3 0 00-6 0v1"/>
+                <line x1="12" y1="15" x2="12" y2="19"/>
+              </svg>
+              <span class="label">Arrest</span>
+            </button>
+            <div class="flyout" data-flyout="arrest" data-side="left"></div>
+          </div>
+          <div style="position:relative;">
+            <button class="action-btn" data-action="hands">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 11V6a2 2 0 00-4 0v1"/>
+                <path d="M14 10V4a2 2 0 00-4 0v6"/>
+                <path d="M10 10.5V5a2 2 0 00-4 0v9"/>
+                <path d="M18 11a2 2 0 014 0v3a8 8 0 01-8 8h-2c-2.21 0-4.16-.9-5.59-2.35L3.5 16.5a2 2 0 013-2.64L8 15"/>
+              </svg>
+              <span class="label">Hands</span>
+            </button>
+            <div class="flyout" data-flyout="hands" data-side="left"></div>
+          </div>
+          <div style="position:relative;">
+            <button class="action-btn" data-action="move" id="moveBtnEl">
+              <span class="mode-badge" id="moveBadge">Walk</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="5" r="3"/>
+                <line x1="12" y1="8" x2="12" y2="16"/>
+                <path d="M8 20l4-4 4 4"/>
+                <line x1="4" y1="12" x2="8" y2="12"/>
+                <line x1="16" y1="12" x2="20" y2="12"/>
+              </svg>
+              <span class="label">Move</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right action buttons (float over bottom-right of viewport) -->
+      <div class="action-stack right">
+        <div class="action-btn-group">
+          <div style="position:relative;">
+            <button class="action-btn" data-action="weapon" id="weaponBtnEl">
+              <span class="mode-badge" id="weaponBadge"></span>
+              <svg id="weaponBtnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 5h14v5H9l-2 4H5l-3-3V5z"/>
+                <path d="M16 5l6 3v2l-6 3"/>
+                <line x1="9" y1="10" x2="9" y2="16"/>
+              </svg>
+              <span class="label" id="weaponBtnLabel">Weapon</span>
+            </button>
+          </div>
+          <div style="position:relative;">
+            <button class="action-btn" data-action="mood">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"/>
+                <path d="M8 14s1.5 2 4 2 4-2 4-2"/>
+                <line x1="9" y1="9" x2="9.01" y2="9"/>
+                <line x1="15" y1="9" x2="15.01" y2="9"/>
+              </svg>
+              <span class="label">Mood</span>
+            </button>
+            <div class="flyout" data-flyout="mood" data-side="right"></div>
+          </div>
+          <div style="position:relative;">
+            <button class="action-btn" data-action="talk">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/>
+              </svg>
+              <span class="label">Talk</span>
+            </button>
+            <div class="flyout" data-flyout="talk" data-side="right"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Selection count badge -->
+      <div class="selection-count" id="selectionCount">3 selected</div>
+
+      <!-- Toast -->
+      <div class="toast" id="toast"></div>
+
+      <!-- Confirm overlay -->
+      <div class="confirm-overlay" id="confirmOverlay">
+        <div class="confirm-box">
+          <h3 id="confirmTitle">Confirm Action</h3>
+          <p id="confirmBody">Apply <strong id="confirmAction">Cuff</strong> to <span class="confirm-names" id="confirmNames">Brett, Tony, Aaron</span>?</p>
+          <div class="confirm-actions">
+            <button class="confirm-btn no" id="confirmNo">Cancel</button>
+            <button class="confirm-btn yes" id="confirmYes">Confirm</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Move mode prompt -->
+      <div class="move-mode-prompt" id="movePrompt">
+        Tap viewport to <span class="move-type" id="moveTypeLabel">walk</span> selected NPCs
+      </div>
+
+      <!-- Stop button (visible when any selected NPC is moving) -->
+      <button class="stop-btn" id="stopBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
+        Stop
+      </button>
+
+      <!-- Hint -->
+      <div class="hint" id="hint">Long-press NPC to multi-select</div>
+    </main>
+
+    <!-- ── Bottom Zone: NPC Strip ── -->
+    <div class="bottom-zone">
+      <!-- Left spacer (action buttons float above) -->
+      <div></div>
+
+      <!-- NPC Strip -->
+      <div class="npc-strip" id="npcStrip">
+        <div class="npc-strip-inner" id="npcStripInner">
+          <!-- Populated by JS -->
+        </div>
+      </div>
+
+      <!-- Right spacer -->
+      <div></div>
+    </div>
+  </div>
+
+  <script>
+    // ═══════════════════════════════════════
+    // STATE
+    // ═══════════════════════════════════════
+    const npcs = [
+      { id: 'tony',   name: 'Tony',   role: 'Suspect',   category: 'suspect',   color: '#FF9800', mood: 'nervous',    states: [], x: 55, y: 20, weapon: 'Pistol' },
+      { id: 'sam',    name: 'Sam',    role: 'Suspect',   category: 'suspect',   color: '#EF5350', mood: 'aggressive', states: [], x: 30, y: 70, weapon: 'Knife' },
+      { id: 'brett',  name: 'Brett',  role: 'Civilian',  category: 'bystander', color: '#2196F3', mood: 'calm',       states: [], x: 25, y: 30 },
+      { id: 'aaron',  name: 'Aaron',  role: 'Bystander', category: 'bystander', color: '#66BB6A', mood: 'neutral',    states: [], x: 70, y: 55 },
+      { id: 'maria',  name: 'Maria',  role: 'Hostage',   category: 'bystander', color: '#AB47BC', mood: 'fearful',    states: [], x: 40, y: 60 },
+      { id: 'derek',  name: 'Derek',  role: 'Employee',  category: 'bystander', color: '#26C6DA', mood: 'calm',       states: [], x: 50, y: 40 },
+      { id: 'user1',  name: 'Officer 1', role: 'User',  category: 'user',      color: '#78909C', mood: 'calm',       states: [], x: 15, y: 50 },
+      { id: 'user2',  name: 'Officer 2', role: 'User',  category: 'user',      color: '#90A4AE', mood: 'calm',       states: [], x: 80, y: 45 },
+    ];
+
+    const state = {
+      selected: new Set(['tony']),
+      activeAction: null,
+      moveMode: 'walk',   // 'walk' | 'run'
+      timerSeconds: 163,
+    };
+
+    const actionOptions = {
+      hands:  ['Up', 'Down', 'Behind Head', 'Show'],
+      arrest: ['Turn Around', 'Back Up', 'On Knees', 'Face Down', 'Cuff'],
+      mood:   ['Calm', 'Nervous', 'Aggressive', 'Fearful'],
+      talk:   ['Comply', 'Refuse', 'Yell', 'Whisper'],
+    };
+
+    // Actions that require confirmation when applied to multiple NPCs
+    const dangerousActions = new Set(['arrest']);
+
+    // State icons mapping
+    const stateIcons = {
+      'cuffed':    { cls: 'cuffed',    icon: '⚡' },
+      'armed':     { cls: 'armed',     icon: '!' },
+      'attacking': { cls: 'attacking', icon: '⚔' },
+      'hands-up':  { cls: 'hands-up',  icon: '✋' },
+      'moving':    { cls: 'moving',    icon: '→' },
+      'on-phone':  { cls: 'on-phone',  icon: '📱' },
+    };
+
+    // ═══════════════════════════════════════
+    // DOM REFS
+    // ═══════════════════════════════════════
+    const npcStripInner = document.getElementById('npcStripInner');
+    const selectionCountEl = document.getElementById('selectionCount');
+    const toastEl = document.getElementById('toast');
+    const hintEl = document.getElementById('hint');
+    const confirmOverlay = document.getElementById('confirmOverlay');
+    const confirmAction = document.getElementById('confirmAction');
+    const confirmNames = document.getElementById('confirmNames');
+    const confirmYes = document.getElementById('confirmYes');
+    const confirmNo = document.getElementById('confirmNo');
+    const timerEl = document.getElementById('timer');
+    const actionButtons = document.querySelectorAll('.action-btn');
+    const flyouts = document.querySelectorAll('.flyout');
+    const viewportBg = document.getElementById('viewportBg');
+
+    // ═══════════════════════════════════════
+    // VIEWPORT AVATARS
+    // ═══════════════════════════════════════
+    const npcElements = {};      // id -> DOM element
+    const movePrompt = document.getElementById('movePrompt');
+    const moveTypeLabel = document.getElementById('moveTypeLabel');
+    const stopBtnEl = document.getElementById('stopBtn');
+    const moveBtnEl = document.getElementById('moveBtnEl');
+    const moveBadge = document.getElementById('moveBadge');
+    const weaponBtnEl = document.getElementById('weaponBtnEl');
+    const weaponBadge = document.getElementById('weaponBadge');
+    const weaponBtnLabel = document.getElementById('weaponBtnLabel');
+    const weaponBtnIcon = document.getElementById('weaponBtnIcon');
+
+    function renderViewportNpcs() {
+      // Remove existing
+      Object.values(npcElements).forEach(el => el.remove());
+
+      npcs.forEach(npc => {
+        const el = document.createElement('div');
+        el.className = 'v-npc' +
+          (state.selected.has(npc.id) ? ' selected' : '') +
+          (npc.states.includes('hands-up') ? ' has-hands-up' : '') +
+          (npc.states.includes('moving') ? ' is-moving' : '');
+        el.dataset.npcId = npc.id;
+        el.style.left = npc.x + '%';
+        el.style.top = npc.y + '%';
+
+        // State badges
+        let badgesHtml = '';
+        if (npc.states.length) {
+          badgesHtml = '<div class="v-npc-states">' +
+            npc.states.map(s => {
+              const si = stateIcons[s];
+              return si ? `<span class="v-state-badge ${si.cls}">${si.icon}</span>` : '';
+            }).join('') +
+            '</div>';
+        }
+
+        el.innerHTML = `
+          <div class="v-npc-ring"></div>
+          <div class="v-npc-arms">🙌</div>
+          <div class="v-npc-body" style="background:${npc.color}" data-mood="${npc.mood}">
+            ${npc.name[0]}
+            ${badgesHtml}
+          </div>
+          <span class="v-npc-name">${npc.name}</span>
+          <div class="v-npc-trail"></div>
+        `;
+
+        // Tap to select
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.selected.clear();
+          state.selected.add(npc.id);
+          updateViewportSelection();
+          renderNpcStrip();
+          updateSelectionCount();
+          if (state.activeAction) refreshFlyout(state.activeAction);
+        });
+
+        viewportBg.appendChild(el);
+        npcElements[npc.id] = el;
+      });
+    }
+
+    function updateViewportSelection() {
+      npcs.forEach(npc => {
+        const el = npcElements[npc.id];
+        if (!el) return;
+        el.classList.toggle('selected', state.selected.has(npc.id));
+      });
+    }
+
+    function updateViewportNpc(npc) {
+      const el = npcElements[npc.id];
+      if (!el) return;
+
+      el.classList.toggle('has-hands-up', npc.states.includes('hands-up'));
+      el.classList.toggle('is-moving', npc.states.includes('moving'));
+      el.classList.toggle('selected', state.selected.has(npc.id));
+
+      // Update body
+      const body = el.querySelector('.v-npc-body');
+      body.dataset.mood = npc.mood;
+
+      // Update state badges
+      let existing = el.querySelector('.v-npc-states');
+      if (existing) existing.remove();
+      if (npc.states.length) {
+        const badges = document.createElement('div');
+        badges.className = 'v-npc-states';
+        badges.innerHTML = npc.states.map(s => {
+          const si = stateIcons[s];
+          return si ? `<span class="v-state-badge ${si.cls}">${si.icon}</span>` : '';
+        }).join('');
+        body.appendChild(badges);
+      }
+    }
+
+    // Move NPC to a specific position (CSS transition handles animation)
+    function moveNpcTo(npc, x, y, speed) {
+      const oldX = npc.x;
+      const oldY = npc.y;
+      npc.x = Math.max(5, Math.min(95, x));
+      npc.y = Math.max(5, Math.min(90, y));
+      const el = npcElements[npc.id];
+      if (!el) return;
+
+      // Calculate distance for duration
+      const dist = Math.sqrt((npc.x - oldX) ** 2 + (npc.y - oldY) ** 2);
+      const duration = speed === 'run' ? dist * 0.02 : dist * 0.04; // run is 2x faster
+      el.style.transition = `left ${duration}s ease-in-out, top ${duration}s ease-in-out`;
+      el.style.left = npc.x + '%';
+      el.style.top = npc.y + '%';
+
+      // Mark as arrived after transition
+      addState(npc, 'moving');
+      updateViewportNpc(npc);
+      renderNpcStrip();
+      updateStopButton();
+
+      setTimeout(() => {
+        removeState(npc, 'moving');
+        el.style.transition = 'left 0.8s ease-in-out, top 0.8s ease-in-out';
+        updateViewportNpc(npc);
+        renderNpcStrip();
+        updateStopButton();
+      }, duration * 1000);
+    }
+
+    // Stop all selected NPCs immediately
+    function stopSelectedNpcs() {
+      [...state.selected].forEach(id => {
+        const npc = npcs.find(n => n.id === id);
+        if (!npc) return;
+        removeState(npc, 'moving');
+        const el = npcElements[npc.id];
+        if (el) {
+          // Freeze at current computed position
+          const computed = el.getBoundingClientRect();
+          const parentRect = viewportBg.getBoundingClientRect();
+          npc.x = ((computed.left + computed.width / 2 - parentRect.left) / parentRect.width) * 100;
+          npc.y = ((computed.top + computed.height / 2 - parentRect.top) / parentRect.height) * 100;
+          el.style.transition = 'none';
+          el.style.left = npc.x + '%';
+          el.style.top = npc.y + '%';
+          // Restore transition after freeze
+          requestAnimationFrame(() => {
+            el.style.transition = 'left 0.8s ease-in-out, top 0.8s ease-in-out';
+          });
+        }
+        updateViewportNpc(npc);
+      });
+      renderNpcStrip();
+      updateStopButton();
+    }
+
+    // Enter move mode (instructor picks a destination)
+    function enterMoveMode(speed) {
+      state.moveMode = speed;
+      const viewport = document.querySelector('.viewport');
+      viewport.classList.add('move-mode');
+      moveTypeLabel.textContent = speed === 'run' ? 'run' : 'walk';
+      movePrompt.classList.add('visible');
+      updateMoveBtnVisual();
+    }
+
+
+    // Update stop button visibility
+    function updateStopButton() {
+      const anyMoving = [...state.selected].some(id => {
+        const npc = npcs.find(n => n.id === id);
+        return npc && npc.states.includes('moving');
+      });
+      stopBtnEl.classList.toggle('visible', anyMoving);
+    }
+
+    // Show a ping marker at the destination
+    function showMoveMarker(x, y) {
+      const marker = document.createElement('div');
+      marker.className = 'move-marker';
+      marker.style.left = x + '%';
+      marker.style.top = y + '%';
+      viewportBg.appendChild(marker);
+      setTimeout(() => marker.remove(), 1000);
+    }
+
+    // ═══════════════════════════════════════
+    // TIMER
+    // ═══════════════════════════════════════
+    setInterval(() => {
+      state.timerSeconds++;
+      const m = String(Math.floor(state.timerSeconds / 60)).padStart(2, '0');
+      const s = String(state.timerSeconds % 60).padStart(2, '0');
+      timerEl.textContent = `${m}:${s}`;
+    }, 1000);
+
+    // ═══════════════════════════════════════
+    // NPC STRIP
+    // ═══════════════════════════════════════
+    function renderNpcStrip() {
+      npcStripInner.innerHTML = '';
+
+      const suspects = npcs.filter(n => n.category === 'suspect');
+      const bystanders = npcs.filter(n => n.category === 'bystander');
+      const users = npcs.filter(n => n.category === 'user');
+
+      // Suspects section
+      const suspectLabel = document.createElement('div');
+      suspectLabel.className = 'strip-section-label suspect';
+      suspectLabel.textContent = 'Suspects';
+      npcStripInner.appendChild(suspectLabel);
+
+      suspects.forEach(npc => npcStripInner.appendChild(createNpcChip(npc)));
+
+      // Divider
+      const divider1 = document.createElement('div');
+      divider1.className = 'strip-divider';
+      npcStripInner.appendChild(divider1);
+
+      // Bystanders section
+      const bystanderLabel = document.createElement('div');
+      bystanderLabel.className = 'strip-section-label bystander';
+      bystanderLabel.textContent = 'Bystanders';
+      npcStripInner.appendChild(bystanderLabel);
+
+      bystanders.forEach(npc => npcStripInner.appendChild(createNpcChip(npc)));
+
+      // Divider
+      const divider2 = document.createElement('div');
+      divider2.className = 'strip-divider';
+      npcStripInner.appendChild(divider2);
+
+      // Users section
+      const userLabel = document.createElement('div');
+      userLabel.className = 'strip-section-label user';
+      userLabel.textContent = 'Users';
+      npcStripInner.appendChild(userLabel);
+
+      users.forEach(npc => npcStripInner.appendChild(createNpcChip(npc)));
+
+      // Update weapon/phone button based on selection
+      updateWeaponButton();
+    }
+
+    function createNpcChip(npc) {
+      const chip = document.createElement('div');
+      chip.className = 'npc-chip' + (state.selected.has(npc.id) ? ' selected' : '');
+      chip.dataset.npcId = npc.id;
+
+      let stateIconsHtml = '';
+      if (npc.states.length > 0) {
+        stateIconsHtml = '<div class="npc-state-icons">' +
+          npc.states.slice(0, 2).map(s => {
+            const si = stateIcons[s];
+            return si ? `<span class="npc-state-icon ${si.cls}">${si.icon}</span>` : '';
+          }).join('') +
+          '</div>';
+      }
+
+      chip.innerHTML = `
+        <div class="npc-chip-avatar" style="background:${npc.color}" data-mood="${npc.mood}">
+          ${npc.name[0]}
+          ${stateIconsHtml}
+        </div>
+        <span class="npc-chip-name">${npc.name}</span>
+      `;
+
+      // Single tap: select only this NPC
+      // Long press: toggle add/remove from selection (multi-select)
+      let pressTimer = null;
+      let didLongPress = false;
+
+      chip.addEventListener('pointerdown', (e) => {
+        didLongPress = false;
+        pressTimer = setTimeout(() => {
+          didLongPress = true;
+          if (state.selected.has(npc.id)) {
+            if (state.selected.size > 1) {
+              state.selected.delete(npc.id);
+            }
+          } else {
+            state.selected.add(npc.id);
+          }
+          renderNpcStrip();
+          updateViewportSelection();
+          updateSelectionCount();
+          if (state.activeAction) refreshFlyout(state.activeAction);
+          showHint();
+        }, 400);
+      });
+
+      chip.addEventListener('pointerup', () => {
+        clearTimeout(pressTimer);
+        if (!didLongPress) {
+          state.selected.clear();
+          state.selected.add(npc.id);
+          renderNpcStrip();
+          updateViewportSelection();
+          updateSelectionCount();
+          if (state.activeAction) refreshFlyout(state.activeAction);
+        }
+      });
+
+      chip.addEventListener('pointerleave', () => {
+        clearTimeout(pressTimer);
+      });
+
+      return chip;
+    }
+
+    function updateSelectionCount() {
+      const count = state.selected.size;
+      if (count > 1) {
+        selectionCountEl.textContent = `${count} selected`;
+        selectionCountEl.classList.add('visible');
+      } else {
+        selectionCountEl.classList.remove('visible');
+      }
+      updateStopButton();
+    }
+
+    let hintTimeout;
+    function showHint() {
+      hintEl.classList.add('visible');
+      clearTimeout(hintTimeout);
+      hintTimeout = setTimeout(() => hintEl.classList.remove('visible'), 2000);
+    }
+
+    // ═══════════════════════════════════════
+    // ACTION BUTTONS + FLYOUTS
+    // ═══════════════════════════════════════
+    actionButtons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.action;
+
+        // Move button: cycle walk → run → off
+        if (action === 'move') {
+          handleMoveCycle();
+          return;
+        }
+
+        // Weapon/Phone button: cycle draw → attack → off (suspect) or toggle phone (bystander)
+        if (action === 'weapon') {
+          handleWeaponCycle();
+          return;
+        }
+
+        if (state.activeAction === action) {
+          clearAction();
+          return;
+        }
+
+        clearAction();
+        state.activeAction = action;
+        btn.classList.add('active');
+        showFlyout(action);
+      });
+    });
+
+    // Move button toggles: walk ↔ run
+    function handleMoveCycle() {
+      // Clear any other active action/flyout
+      state.activeAction = null;
+      actionButtons.forEach(b => {
+        if (b !== moveBtnEl) b.classList.remove('active');
+      });
+      flyouts.forEach(f => f.classList.remove('visible'));
+
+      if (state.moveMode === 'walk') {
+        enterMoveMode('run');
+      } else {
+        enterMoveMode('walk');
+      }
+    }
+
+    function updateMoveBtnVisual() {
+      moveBtnEl.classList.remove('walk-mode', 'run-mode', 'active');
+      if (state.moveMode === 'walk') {
+        moveBtnEl.classList.add('walk-mode');
+        moveBadge.textContent = 'Walk';
+      } else if (state.moveMode === 'run') {
+        moveBtnEl.classList.add('run-mode');
+        moveBadge.textContent = 'Run';
+      }
+    }
+
+    // ═══════════════════════════════════════
+    // WEAPON / PHONE BUTTON
+    // ═══════════════════════════════════════
+    // Returns 'suspect' if ALL selected are suspects, 'bystander' if ALL are bystanders, 'mixed' otherwise
+    function getSelectedCategory() {
+      const selected = [...state.selected];
+      const categories = selected.map(id => {
+        const npc = npcs.find(n => n.id === id);
+        return npc ? npc.category : null;
+      });
+      if (categories.every(c => c === 'suspect')) return 'suspect';
+      if (categories.every(c => c === 'bystander')) return 'bystander';
+      return 'mixed';
+    }
+
+    // Get the weapon name for the current selection (only meaningful for single suspect)
+    function getSelectedWeapon() {
+      const selected = [...state.selected];
+      if (selected.length === 1) {
+        const npc = npcs.find(n => n.id === selected[0]);
+        if (npc && npc.weapon) return npc.weapon;
+      }
+      return null;
+    }
+
+    // Update weapon button appearance based on selection category
+    function updateWeaponButton() {
+      const cat = getSelectedCategory();
+      weaponBtnEl.classList.remove('weapon-drawn', 'weapon-attack', 'phone-active');
+
+      if (cat === 'bystander') {
+        // Show as Phone button
+        weaponBtnLabel.textContent = 'Phone';
+        weaponBtnIcon.innerHTML = '<path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07 19.5 19.5 0 01-6-6A19.79 19.79 0 012.12 4.18 2 2 0 014.11 2h3a2 2 0 012 1.72 12.84 12.84 0 00.7 2.81 2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45 12.84 12.84 0 002.81.7A2 2 0 0122 16.92z"/>';
+        weaponBadge.textContent = '';
+        // Check if any selected bystander has 'on-phone' state
+        const anyOnPhone = [...state.selected].some(id => {
+          const npc = npcs.find(n => n.id === id);
+          return npc && npc.states.includes('on-phone');
+        });
+        if (anyOnPhone) {
+          weaponBtnEl.classList.add('phone-active');
+          weaponBadge.textContent = 'On';
+        }
+      } else if (cat === 'suspect') {
+        // Show as Weapon button with preconfigured weapon indicator
+        const weaponName = getSelectedWeapon();
+        weaponBtnLabel.textContent = 'Weapon';
+        weaponBtnIcon.innerHTML = '<path d="M2 5h14v5H9l-2 4H5l-3-3V5z"/><path d="M16 5l6 3v2l-6 3"/><line x1="9" y1="10" x2="9" y2="16"/>';
+
+        // Check weapon state of selected suspects
+        const anyArmed = [...state.selected].some(id => {
+          const npc = npcs.find(n => n.id === id);
+          return npc && npc.states.includes('armed');
+        });
+        const anyAttacking = [...state.selected].some(id => {
+          const npc = npcs.find(n => n.id === id);
+          return npc && npc.states.includes('attacking');
+        });
+
+        if (anyAttacking) {
+          weaponBtnEl.classList.add('weapon-attack');
+          weaponBadge.textContent = 'ATK';
+        } else if (anyArmed) {
+          weaponBtnEl.classList.add('weapon-drawn');
+          weaponBadge.textContent = weaponName || 'Drawn';
+        } else {
+          weaponBadge.textContent = weaponName || '';
+        }
+      } else {
+        // Mixed selection — show weapon but disabled-looking
+        weaponBtnLabel.textContent = 'Weapon';
+        weaponBtnIcon.innerHTML = '<path d="M2 5h14v5H9l-2 4H5l-3-3V5z"/><path d="M16 5l6 3v2l-6 3"/><line x1="9" y1="10" x2="9" y2="16"/>';
+        weaponBadge.textContent = '';
+      }
+    }
+
+    // Weapon button cycles: off → draw → attack → off (for suspects)
+    // Phone button toggles: off → on-phone → off (for bystanders)
+    function handleWeaponCycle() {
+      // Clear any other active action/flyout
+      state.activeAction = null;
+      actionButtons.forEach(b => {
+        if (b !== weaponBtnEl && b !== moveBtnEl) b.classList.remove('active');
+      });
+      flyouts.forEach(f => f.classList.remove('visible'));
+
+      const cat = getSelectedCategory();
+
+      if (cat === 'mixed') {
+        showToast('Select only suspects or bystanders', '');
+        return;
+      }
+
+      if (cat === 'bystander') {
+        // Toggle phone
+        const selectedIds = [...state.selected];
+        const anyOnPhone = selectedIds.some(id => {
+          const npc = npcs.find(n => n.id === id);
+          return npc && npc.states.includes('on-phone');
+        });
+
+        selectedIds.forEach(id => {
+          const npc = npcs.find(n => n.id === id);
+          if (!npc) return;
+          if (anyOnPhone) {
+            removeState(npc, 'on-phone');
+          } else {
+            addState(npc, 'on-phone');
+          }
+          updateViewportNpc(npc);
+        });
+
+        const names = getSelectedNames();
+        showToast(anyOnPhone ? 'Phone away' : 'On phone', names.join(', '));
+        renderNpcStrip();
+        return;
+      }
+
+      // Suspect: cycle off → draw → attack → off
+      const selectedIds = [...state.selected];
+      const allArmed = selectedIds.every(id => {
+        const npc = npcs.find(n => n.id === id);
+        return npc && npc.states.includes('armed');
+      });
+      const anyAttacking = selectedIds.some(id => {
+        const npc = npcs.find(n => n.id === id);
+        return npc && npc.states.includes('attacking');
+      });
+
+      if (anyAttacking) {
+        // attack → off (holster)
+        selectedIds.forEach(id => {
+          const npc = npcs.find(n => n.id === id);
+          if (!npc) return;
+          removeState(npc, 'attacking');
+          removeState(npc, 'armed');
+          updateViewportNpc(npc);
+        });
+        const names = getSelectedNames();
+        showToast('Holster', names.join(', '));
+      } else if (allArmed) {
+        // draw → attack
+        selectedIds.forEach(id => {
+          const npc = npcs.find(n => n.id === id);
+          if (!npc) return;
+          addState(npc, 'attacking');
+          updateViewportNpc(npc);
+        });
+        const names = getSelectedNames();
+        showToast('Attack', names.join(', '));
+      } else {
+        // off → draw
+        selectedIds.forEach(id => {
+          const npc = npcs.find(n => n.id === id);
+          if (!npc) return;
+          addState(npc, 'armed');
+          updateViewportNpc(npc);
+        });
+        const names = getSelectedNames();
+        const weaponName = getSelectedWeapon();
+        showToast('Draw ' + (weaponName || 'weapon'), names.join(', '));
+      }
+
+      renderNpcStrip();
+    }
+
+    function showFlyout(action) {
+      const flyout = document.querySelector(`.flyout[data-flyout="${action}"]`);
+      if (!flyout) return;
+
+      const selectedNames = getSelectedNames();
+      const scopeLabel = selectedNames.length > 1
+        ? `${selectedNames.length} NPCs`
+        : selectedNames[0] || '';
+
+      flyout.innerHTML = '';
+      (actionOptions[action] || []).forEach(opt => {
+        const btn = document.createElement('button');
+        btn.className = 'flyout-option';
+        btn.innerHTML = `${opt}<span class="flyout-scope">${scopeLabel}</span>`;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          btn.classList.add('flash');
+          setTimeout(() => btn.classList.remove('flash'), 300);
+          executeAction(action, opt, true);
+        });
+        flyout.appendChild(btn);
+      });
+
+      flyout.classList.add('visible');
+    }
+
+    function refreshFlyout(action) {
+      if (action === 'move' || action === 'weapon') return; // no flyout
+      const flyout = document.querySelector(`.flyout[data-flyout="${action}"]`);
+      if (!flyout || !flyout.classList.contains('visible')) return;
+      showFlyout(action);
+    }
+
+    function clearAction() {
+      state.activeAction = null;
+      actionButtons.forEach(b => {
+        if (b !== moveBtnEl && b !== weaponBtnEl) b.classList.remove('active');
+      });
+      flyouts.forEach(f => f.classList.remove('visible'));
+    }
+
+    // ═══════════════════════════════════════
+    // EXECUTE ACTION
+    // ═══════════════════════════════════════
+    let pendingAction = null;
+
+    function executeAction(action, option, keepOpen) {
+      const selectedNames = getSelectedNames();
+      const multi = selectedNames.length > 1;
+
+      if (multi && dangerousActions.has(action)) {
+        // Show confirmation
+        pendingAction = { action, option, names: selectedNames, keepOpen };
+        confirmAction.textContent = option;
+        confirmNames.textContent = selectedNames.join(', ');
+        confirmOverlay.classList.add('visible');
+        return;
+      }
+
+      applyAction(action, option, selectedNames, keepOpen);
+    }
+
+    confirmYes.addEventListener('click', () => {
+      if (pendingAction) {
+        applyAction(pendingAction.action, pendingAction.option, pendingAction.names, pendingAction.keepOpen);
+        pendingAction = null;
+      }
+      confirmOverlay.classList.remove('visible');
+    });
+
+    confirmNo.addEventListener('click', () => {
+      pendingAction = null;
+      confirmOverlay.classList.remove('visible');
+    });
+
+    function applyAction(action, option, names, keepOpen) {
+      const selectedIds = [...state.selected];
+      selectedIds.forEach(id => {
+        const npc = npcs.find(n => n.id === id);
+        if (!npc) return;
+
+        if (action === 'arrest') {
+          if (option === 'Cuff') { addState(npc, 'cuffed'); removeState(npc, 'moving'); }
+        }
+        if (action === 'hands') {
+          if (option === 'Up' || option === 'Behind Head') addState(npc, 'hands-up');
+          if (option === 'Down' || option === 'Show') removeState(npc, 'hands-up');
+        }
+        if (action === 'mood') {
+          npc.mood = option.toLowerCase();
+        }
+
+        updateViewportNpc(npc);
+      });
+
+      renderNpcStrip();
+      updateStopButton();
+
+      const scope = names.length > 1 ? names.join(', ') : names[0];
+      showToast(`${option}`, scope);
+
+      if (!keepOpen) {
+        clearAction();
+      }
+    }
+
+    function addState(npc, s) {
+      if (!npc.states.includes(s)) npc.states.push(s);
+    }
+
+    function removeState(npc, s) {
+      npc.states = npc.states.filter(x => x !== s);
+    }
+
+    function getSelectedNames() {
+      return npcs.filter(n => state.selected.has(n.id)).map(n => n.name);
+    }
+
+    // ═══════════════════════════════════════
+    // TOAST
+    // ═══════════════════════════════════════
+    let toastTimeout;
+    function showToast(action, scope) {
+      toastEl.innerHTML = `${action} <div class="toast-scope">→ ${scope}</div>`;
+      toastEl.classList.add('visible');
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => toastEl.classList.remove('visible'), 2000);
+    }
+
+    // ═══════════════════════════════════════
+    // CLOSE ON OUTSIDE TAP
+    // ═══════════════════════════════════════
+    document.addEventListener('click', (e) => {
+      if (state.activeAction) {
+        const clickedAction = e.target.closest('.action-btn');
+        const clickedFlyout = e.target.closest('.flyout');
+        const clickedViewport = e.target.closest('.viewport-bg');
+        if (!clickedAction && !clickedFlyout && !clickedViewport) {
+          clearAction();
+        }
+      }
+    });
+
+    // ═══════════════════════════════════════
+    // END SIM
+    // ═══════════════════════════════════════
+    document.getElementById('endSimBtn').addEventListener('click', () => {
+      if (confirm('End the current simulation?')) {
+        showToast('Simulation ended', 'All NPCs');
+      }
+    });
+
+    // ═══════════════════════════════════════
+    // VIEWPORT TAP (move-to destination)
+    // ═══════════════════════════════════════
+    viewportBg.addEventListener('click', (e) => {
+      if (e.target.closest('.v-npc')) return;
+
+      // If in move mode, tap sets the destination
+      if (state.moveMode) {
+        const rect = viewportBg.getBoundingClientRect();
+        const xPct = ((e.clientX - rect.left) / rect.width) * 100;
+        const yPct = ((e.clientY - rect.top) / rect.height) * 100;
+
+        showMoveMarker(xPct, yPct);
+
+        const speed = state.moveMode;
+        const selectedIds = [...state.selected];
+        selectedIds.forEach((id, i) => {
+          const npc = npcs.find(n => n.id === id);
+          if (!npc) return;
+          // Offset each NPC slightly so they don't stack
+          const offsetX = (i - (selectedIds.length - 1) / 2) * 3;
+          const offsetY = (i % 2 === 0 ? 1 : -1) * (Math.floor(i / 2) + 1) * 1.5;
+          moveNpcTo(npc, xPct + offsetX, yPct + offsetY, speed);
+        });
+
+        const names = getSelectedNames();
+        showToast(speed === 'run' ? 'Run to point' : 'Walk to point', names.join(', '));
+      }
+    });
+
+
+    // Stop button
+    stopBtnEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      stopSelectedNpcs();
+      const names = getSelectedNames();
+      showToast('Stop', names.join(', '));
+    });
+
+    // ═══════════════════════════════════════
+    // INIT
+    // ═══════════════════════════════════════
+    renderNpcStrip();
+    renderViewportNpcs();
+    updateSelectionCount();
+    enterMoveMode('walk');
+  </script>
+</body>
+</html>
